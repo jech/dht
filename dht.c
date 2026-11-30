@@ -2909,7 +2909,7 @@ parse_message(const unsigned char *buf, int buflen,
 
 
 #define CHECK(ptr, len)                                                 \
-    if(((unsigned char*)ptr) + (len) > (buf) + (buflen)) goto overflow;
+    if((len) > (buf) + (buflen) - (const unsigned char*)(ptr)) goto overflow;
 
     p = dht_memmem(buf, buflen, "1:t", 3);
     if(p) {
