@@ -1050,6 +1050,9 @@ insert_search_node(const unsigned char *id,
         return NULL;
     }
 
+    if(is_martian(sa))
+        return NULL;
+
     for(i = 0; i < sr->numnodes; i++) {
         if(id_cmp(id, sr->nodes[i].id) == 0) {
             n = &sr->nodes[i];
