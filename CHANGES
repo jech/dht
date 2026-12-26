@@ -1,3 +1,9 @@
+26 December 2026: dht-0.29
+
+  * Filter out martian addresses from searches.  Thanks to pimlab22.
+  * Fix bounds check to avoid undefined behaviour on overlow.  Thanks to
+    Charles Kerr.
+
 4 September 2026: dht-0.28
 
   * Fix an off-by-one error when computing the time to wake up.  Thanks to
