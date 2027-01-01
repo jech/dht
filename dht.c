@@ -1779,6 +1779,11 @@ dht_init(int s, int s6, const unsigned char *id, const unsigned char *v)
         return -1;
     }
 
+    if(s < 0 && s6 < 0) {
+        errno = EINVAL;
+        return -1;
+    }
+
     searches = NULL;
     numsearches = 0;
 
