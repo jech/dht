@@ -379,16 +379,14 @@ print_hex(FILE *f, const unsigned char *buf, int buflen)
 static int
 is_martian(const struct sockaddr *sa)
 {
-    switch(sa->sa_family) {
-    case AF_INET: {
+    if(sa->sa_family == AF_INET) {
         struct sockaddr_in *sin = (struct sockaddr_in*)sa;
         const unsigned char *address = (const unsigned char*)&sin->sin_addr;
         return sin->sin_port == 0 ||
             (address[0] == 0) ||
             (address[0] == 127) ||
             ((address[0] & 0xE0) == 0xE0);
-    }
-    case AF_INET6: {
+    } else {
         struct sockaddr_in6 *sin6 = (struct sockaddr_in6*)sa;
         const unsigned char *address = (const unsigned char*)&sin6->sin6_addr;
         return sin6->sin6_port == 0 ||
@@ -397,10 +395,6 @@ is_martian(const struct sockaddr *sa)
             (memcmp(address, zeroes, 15) == 0 &&
              (address[15] == 0 || address[15] == 1)) ||
             (memcmp(address, v4prefix, 12) == 0);
-    }
-
-    default:
-        return 0;
     }
 }
 
@@ -697,9 +691,6 @@ node_blacklisted(const struct sockaddr *sa, int salen)
 {
     int i;
 
-    if((unsigned)salen > sizeof(struct sockaddr_storage))
-        abort();
-
     if(dht_blacklisted(sa, salen))
         return 1;
 
@@ -858,9 +849,6 @@ new_node(const unsigned char *id, const struct sockaddr *sa, int salen,
         return NULL;
 
     if(id_cmp(id, myid) == 0)
-        return NULL;
-
-    if(is_martian(sa) || node_blacklisted(sa, salen))
         return NULL;
 
     mybucket = in_bucket(myid, b);
@@ -1049,9 +1037,6 @@ insert_search_node(const unsigned char *id,
         debugf("Attempted to insert node in the wrong family.\n");
         return NULL;
     }
-
-    if(is_martian(sa))
-        return NULL;
 
     for(i = 0; i < sr->numnodes; i++) {
         if(id_cmp(id, sr->nodes[i].id) == 0) {
@@ -1456,12 +1441,10 @@ storage_store(const unsigned char *id,
         struct sockaddr_in *sin = (struct sockaddr_in*)sa;
         ip = (unsigned char*)&sin->sin_addr;
         len = 4;
-    } else if(sa->sa_family == AF_INET6) {
+    } else {
         struct sockaddr_in6 *sin6 = (struct sockaddr_in6*)sa;
         ip = (unsigned char*)&sin6->sin6_addr;
         len = 16;
-    } else {
-        return -1;
     }
 
     st = find_storage(id);
@@ -1584,13 +1567,11 @@ make_token(const struct sockaddr *sa, int old, unsigned char *token_return)
         ip = &sin->sin_addr;
         iplen = 4;
         port = htons(sin->sin_port);
-    } else if(sa->sa_family == AF_INET6) {
+    } else {
         struct sockaddr_in6 *sin6 = (struct sockaddr_in6*)sa;
         ip = &sin6->sin6_addr;
         iplen = 16;
         port = htons(sin6->sin6_port);
-    } else {
-        abort();
     }
 
     dht_hash(token_return, TOKEN_SIZE,
@@ -1666,13 +1647,10 @@ dump_bucket(FILE *f, struct bucket *b)
             struct sockaddr_in *sin = (struct sockaddr_in*)&n->ss;
             inet_ntop(AF_INET, &sin->sin_addr, buf, 512);
             port = ntohs(sin->sin_port);
-        } else if(n->ss.ss_family == AF_INET6) {
+        } else {
             struct sockaddr_in6 *sin6 = (struct sockaddr_in6*)&n->ss;
             inet_ntop(AF_INET6, &sin6->sin6_addr, buf, 512);
             port = ntohs(sin6->sin6_port);
-        } else {
-            snprintf(buf, 512, "unknown(%d)", n->ss.ss_family);
-            port = 0;
         }
 
         if(n->ss.ss_family == AF_INET6)
@@ -1751,12 +1729,10 @@ dht_dump_tables(FILE *f)
             char buf[100];
             if(st->peers[i].len == 4) {
                 inet_ntop(AF_INET, st->peers[i].ip, buf, 100);
-            } else if(st->peers[i].len == 16) {
+            } else {
                 buf[0] = '[';
                 inet_ntop(AF_INET6, st->peers[i].ip, buf + 1, 98);
                 strcat(buf, "]");
-            } else {
-                strcpy(buf, "???");
             }
             fprintf(f, " %s:%u (%ld)",
                     buf, st->peers[i].port,
@@ -1776,6 +1752,11 @@ dht_init(int s, int s6, const unsigned char *id, const unsigned char *v)
 
     if(dht_socket >= 0 || dht_socket6 >= 0 || buckets || buckets6) {
         errno = EBUSY;
+        return -1;
+    }
+
+    if(s < 0 && s6 < 0) {
+        errno = EINVAL;
         return -1;
     }
 
@@ -2032,26 +2013,48 @@ bucket_maintenance(int af)
     return 0;
 }
 
+static int
+validate_socket(const struct sockaddr *sa, int salen)
+{
+    if(salen == 0 || (unsigned)salen > sizeof(struct sockaddr_storage))
+        return -EINVAL;
+
+    if(sa->sa_family != AF_INET && sa->sa_family != AF_INET6)
+        return -EAFNOSUPPORT;
+
+    if(sa->sa_family == AF_INET && dht_socket < 0)
+        return -EAFNOSUPPORT;
+
+    if(sa->sa_family == AF_INET6 && dht_socket6 < 0)
+        return -EAFNOSUPPORT;
+
+    if(is_martian(sa))
+        return -EINVAL;
+
+    if(node_blacklisted(sa, salen))
+        return -EPERM;
+
+    return 0;
+}
+
 int
 dht_periodic(const void *buf, size_t buflen,
              const struct sockaddr *from, int fromlen,
              time_t *tosleep,
              dht_callback_t *callback, void *closure)
 {
+    int rc;
+
     dht_gettimeofday(&now, NULL);
+
+    rc = validate_socket(from, fromlen);
+    if(rc < 0)
+        goto dontread;
 
     if(buflen > 0) {
         int message;
         struct parsed_message m;
         unsigned short ttid;
-
-        if(is_martian(from))
-            goto dontread;
-
-        if(node_blacklisted(from, fromlen)) {
-            debugf("Received packet from blacklisted node.\n");
-            goto dontread;
-        }
 
         if(((char*)buf)[buflen] != '\0') {
             debugf("Unterminated message.\n");
@@ -2111,11 +2114,12 @@ dht_periodic(const void *buf, size_t buflen,
                 if(m.nodes_len % 26 != 0 || m.nodes6_len % 38 != 0) {
                     debugf("Unexpected length for node info!\n");
                     blacklist_node(m.id, from, fromlen);
+                    goto dontread;
                 } else if(gp && sr == NULL) {
                     debugf("Unknown search!\n");
                     new_node(m.id, from, fromlen, 1);
                 } else {
-                    int i;
+                    int i, rc;
                     new_node(m.id, from, fromlen, 2);
                     for(i = 0; i < m.nodes_len / 26; i++) {
                         unsigned char *ni = m.nodes + i * 26;
@@ -2126,6 +2130,11 @@ dht_periodic(const void *buf, size_t buflen,
                         sin.sin_family = AF_INET;
                         memcpy(&sin.sin_addr, ni + 20, 4);
                         memcpy(&sin.sin_port, ni + 24, 2);
+                        rc = validate_socket((const struct sockaddr*)&sin, sizeof(sin));
+                        if(rc < 0) {
+                            debugf("Invalid node details\n");
+                            goto dontread;
+                        }
                         new_node(ni, (struct sockaddr*)&sin, sizeof(sin), 0);
                         if(sr && sr->af == AF_INET) {
                             insert_search_node(ni,
@@ -2143,6 +2152,11 @@ dht_periodic(const void *buf, size_t buflen,
                         sin6.sin6_family = AF_INET6;
                         memcpy(&sin6.sin6_addr, ni + 20, 16);
                         memcpy(&sin6.sin6_port, ni + 36, 2);
+                        rc = validate_socket((const struct sockaddr*)&sin6, sizeof(sin6));
+                        if(rc < 0) {
+                            debugf("Invalid node details\n");
+                            goto dontread;
+                        }
                         new_node(ni, (struct sockaddr*)&sin6, sizeof(sin6), 0);
                         if(sr && sr->af == AF_INET6) {
                             insert_search_node(ni,
@@ -2445,9 +2459,10 @@ int
 dht_insert_node(const unsigned char *id, struct sockaddr *sa, int salen)
 {
     struct node *n;
+    int rc = validate_socket(sa, salen);
 
-    if(sa->sa_family != AF_INET && sa->sa_family != AF_INET6) {
-        errno = EAFNOSUPPORT;
+    if(rc < 0) {
+        errno = -rc;
         return -1;
     }
 
@@ -2459,6 +2474,12 @@ int
 dht_ping_node(const struct sockaddr *sa, int salen)
 {
     unsigned char tid[4];
+    int rc = validate_socket(sa, salen);
+
+    if(rc < 0) {
+        errno = -rc;
+        return -1;
+    }
 
     debugf("Sending ping.\n");
     make_tid(tid, "pn", 0);
@@ -2491,26 +2512,10 @@ dht_send(const void *buf, size_t len, int flags,
 {
     int s;
 
-    if(salen == 0)
-        abort();
-
-    if(node_blacklisted(sa, salen)) {
-        debugf("Attempting to send to blacklisted node.\n");
-        errno = EPERM;
-        return -1;
-    }
-
     if(sa->sa_family == AF_INET)
         s = dht_socket;
-    else if(sa->sa_family == AF_INET6)
-        s = dht_socket6;
     else
-        s = -1;
-
-    if(s < 0) {
-        errno = EAFNOSUPPORT;
-        return -1;
-    }
+        s = dht_socket6;
 
     return dht_sendto(s, buf, len, flags, sa, salen);
 }
@@ -2658,10 +2663,8 @@ insert_closest_node(unsigned char *nodes, int numnodes,
 
     if(n->ss.ss_family == AF_INET)
         size = 26;
-    else if(n->ss.ss_family == AF_INET6)
-        size = 38;
     else
-        abort();
+        size = 38;
 
     for(i = 0; i< numnodes; i++) {
         if(id_cmp(n->id, nodes + size * i) == 0)
@@ -2685,13 +2688,11 @@ insert_closest_node(unsigned char *nodes, int numnodes,
         memcpy(nodes + size * i, n->id, 20);
         memcpy(nodes + size * i + 20, &sin->sin_addr, 4);
         memcpy(nodes + size * i + 24, &sin->sin_port, 2);
-    } else if(n->ss.ss_family == AF_INET6) {
+    } else {
         struct sockaddr_in6 *sin6 = (struct sockaddr_in6*)&n->ss;
         memcpy(nodes + size * i, n->id, 20);
         memcpy(nodes + size * i + 20, &sin6->sin6_addr, 16);
         memcpy(nodes + size * i + 36, &sin6->sin6_port, 2);
-    } else {
-        abort();
     }
 
     return numnodes;
