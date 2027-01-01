@@ -2119,6 +2119,7 @@ dht_periodic(const void *buf, size_t buflen,
                 if(m.nodes_len % 26 != 0 || m.nodes6_len % 38 != 0) {
                     debugf("Unexpected length for node info!\n");
                     blacklist_node(m.id, from, fromlen);
+                    goto dontread;
                 } else if(gp && sr == NULL) {
                     debugf("Unknown search!\n");
                     new_node(m.id, from, fromlen, 1);
