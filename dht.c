@@ -851,7 +851,7 @@ new_node(const unsigned char *id, const struct sockaddr *sa, int salen,
     if(id_cmp(id, myid) == 0)
         return NULL;
 
-    if(is_martian(sa) || node_blacklisted(sa, salen))
+    if(node_blacklisted(sa, salen))
         return NULL;
 
     mybucket = in_bucket(myid, b);
@@ -1040,9 +1040,6 @@ insert_search_node(const unsigned char *id,
         debugf("Attempted to insert node in the wrong family.\n");
         return NULL;
     }
-
-    if(is_martian(sa))
-        return NULL;
 
     for(i = 0; i < sr->numnodes; i++) {
         if(id_cmp(id, sr->nodes[i].id) == 0) {
@@ -2034,6 +2031,9 @@ validate_socket(const struct sockaddr *sa, int salen)
     if(sa->sa_family == AF_INET6 && dht_socket6 < 0)
         return -EAFNOSUPPORT;
 
+    if(is_martian(sa))
+        return -EINVAL;
+
     return 0;
 }
 
@@ -2055,9 +2055,6 @@ dht_periodic(const void *buf, size_t buflen,
         int message;
         struct parsed_message m;
         unsigned short ttid;
-
-        if(is_martian(from))
-            goto dontread;
 
         if(node_blacklisted(from, fromlen)) {
             debugf("Received packet from blacklisted node.\n");
