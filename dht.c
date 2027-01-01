@@ -851,9 +851,6 @@ new_node(const unsigned char *id, const struct sockaddr *sa, int salen,
     if(id_cmp(id, myid) == 0)
         return NULL;
 
-    if(node_blacklisted(sa, salen))
-        return NULL;
-
     mybucket = in_bucket(myid, b);
 
     if(confirm == 2)
@@ -2034,6 +2031,9 @@ validate_socket(const struct sockaddr *sa, int salen)
     if(is_martian(sa))
         return -EINVAL;
 
+    if(node_blacklisted(sa, salen))
+        return -EPERM;
+
     return 0;
 }
 
@@ -2055,11 +2055,6 @@ dht_periodic(const void *buf, size_t buflen,
         int message;
         struct parsed_message m;
         unsigned short ttid;
-
-        if(node_blacklisted(from, fromlen)) {
-            debugf("Received packet from blacklisted node.\n");
-            goto dontread;
-        }
 
         if(((char*)buf)[buflen] != '\0') {
             debugf("Unterminated message.\n");
@@ -2516,12 +2511,6 @@ dht_send(const void *buf, size_t len, int flags,
          const struct sockaddr *sa, int salen)
 {
     int s;
-
-    if(node_blacklisted(sa, salen)) {
-        debugf("Attempting to send to blacklisted node.\n");
-        errno = EPERM;
-        return -1;
-    }
 
     if(sa->sa_family == AF_INET)
         s = dht_socket;
