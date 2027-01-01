@@ -2028,6 +2028,12 @@ validate_socket(const struct sockaddr *sa, int salen)
     if(sa->sa_family != AF_INET && sa->sa_family != AF_INET6)
         return -EAFNOSUPPORT;
 
+    if(sa->sa_family == AF_INET && dht_socket < 0)
+        return -EAFNOSUPPORT;
+
+    if(sa->sa_family == AF_INET6 && dht_socket6 < 0)
+        return -EAFNOSUPPORT;
+
     return 0;
 }
 
@@ -2523,11 +2529,6 @@ dht_send(const void *buf, size_t len, int flags,
         s = dht_socket;
     else
         s = dht_socket6;
-
-    if(s < 0) {
-        errno = EAFNOSUPPORT;
-        return -1;
-    }
 
     return dht_sendto(s, buf, len, flags, sa, salen);
 }
