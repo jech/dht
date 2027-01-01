@@ -691,9 +691,6 @@ node_blacklisted(const struct sockaddr *sa, int salen)
 {
     int i;
 
-    if((unsigned)salen > sizeof(struct sockaddr_storage))
-        abort();
-
     if(dht_blacklisted(sa, salen))
         return 1;
 
@@ -2025,6 +2022,9 @@ bucket_maintenance(int af)
 static int
 validate_socket(const struct sockaddr *sa, int salen)
 {
+    if(salen == 0 || (unsigned)salen > sizeof(struct sockaddr_storage))
+        return -EINVAL;
+
     if(sa->sa_family != AF_INET && sa->sa_family != AF_INET6)
         return -EAFNOSUPPORT;
 
@@ -2512,9 +2512,6 @@ dht_send(const void *buf, size_t len, int flags,
          const struct sockaddr *sa, int salen)
 {
     int s;
-
-    if(salen == 0)
-        abort();
 
     if(node_blacklisted(sa, salen)) {
         debugf("Attempting to send to blacklisted node.\n");
